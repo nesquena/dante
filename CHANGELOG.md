@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a daemon can use a pid file made for it in a directory its user cannot write. Stopping (`-k`) or
+  restarting it as that user, and a start whose daemon dies at once, now empty that pid file instead of raising
+  `Errno::EACCES` and leaving the dead pid in it. (#44, @nesquena)
+
 ## 0.4.1 (2026-12-02)
 
 Changes since 0.4.0:

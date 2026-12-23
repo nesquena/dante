@@ -1,4 +1,5 @@
 require 'stringio'
+require 'timeout'
 require File.expand_path('../test_helper', __FILE__)
 require 'socket'
 
@@ -352,6 +353,119 @@ describe "dante runner" do
       wait_for_output(started)
       pid = daemon_pid(@pid_path)
       assert_equal "#{pid}\n", File.read(@pid_path)
+    end
+
+    it "stops with -k, truncating a handed-over pid file in place" do
+      File.write(@pid_path, "")
+      File.chmod(0555, @dir)
+      started = tmp_path('started')
+      log_path = tmp_path('dante.log')
+      capture_stdout {
+        Dante::Runner.new('test-process', :argv => [], :daemonize => true, :pid_path => @pid_path, :log_path => log_path) {
+          File.write(started, ""); sleep 100 }.execute
+      }
+      wait_for_output(started)
+      pid = daemon_pid(@pid_path)
+
+      stop_output = capture_stdout {
+        Dante::Runner.new('test-process', :argv => ['-k', '-P', @pid_path]).execute
+      }
+      assert_match(/Daemonized process killed after term/, stop_output)
+      assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
+      assert_equal "", File.read(@pid_path)
+      refute Dante::Runner.new('test-process', :pid_path => @pid_path).daemon_running?
+    end
+
+    it "restarts a daemon whose pid file is handed over in an unwritable directory" do
+      File.write(@pid_path, "")
+      File.chmod(0555, @dir)
+      started = tmp_path('started')
+      log_path = tmp_path('dante.log')
+      capture_stdout {
+        Dante::Runner.new('test-process', :argv => [], :daemonize => true, :pid_path => @pid_path, :log_path => log_path) {
+          File.write(started, "first"); sleep 100 }.execute
+      }
+      wait_for_output(started)
+      first_pid = daemon_pid(@pid_path)
+
+      restarted = tmp_path('restarted')
+      restart_output = capture_stdout {
+        @restarted = Dante::Runner.new('test-process', :argv => [], :daemonize => true, :restart => true,
+          :pid_path => @pid_path, :log_path => log_path) { File.write(restarted, "second"); sleep 100 }.execute
+      }
+      assert_equal true, @restarted
+      assert_match(/Daemonized process killed after term/, restart_output)
+      assert_match(/Daemon has started successfully/, restart_output)
+      wait_for_output(restarted)
+      second_pid = daemon_pid(@pid_path)
+      refute_equal first_pid, second_pid
+      assert_raises(Errno::ESRCH) { Process.kill(0, first_pid) }
+      assert_equal "#{second_pid}\n", File.read(@pid_path)
+    end
+
+    it "clears a handed-over pid file without EACCES when the daemon dies at startup" do
+      File.write(@pid_path, "")
+      File.chmod(0555, @dir)
+      lib = File.expand_path('../../lib', __FILE__)
+      script = "p Dante::Runner.new('test-process', :argv => [], :daemonize => true, :pid_path => ARGV[0], :log_path => ARGV[1]) { exit!(1) }.execute"
+      run = lambda { IO.popen([RbConfig.ruby, '-I', lib, '-rdante', '-e', script, @pid_path, tmp_path('dante.log')], :err => [:child, :out], &:read) }
+      output = (defined?(Bundler) ? Bundler.with_unbundled_env(&run) : run.call).lines.grep_v(/: warning: /).join
+
+      assert_match(/Daemonized process couldn't be started\nfalse\n\z/, output)
+      refute_match(/Errno::EACCES/, output)
+      assert_equal "", File.read(@pid_path)
+    end
+
+    # A runner that read pid 12345 from the pid file before it was replaced
+    def runner_after_read
+      runner = Dante::Runner.new('test-process', :pid_path => @pid_path)
+      runner.define_singleton_method(:read_pid) { |_| 12345 }
+      runner
+    end
+
+    it "leaves a pid file that another start has rewritten" do
+      File.write(@pid_path, "99999\n")
+      File.chmod(0555, @dir)
+      Dante::Runner.new('test-process', :pid_path => @pid_path).send(:remove_pid_file, 12345)
+      runner_after_read.send(:remove_pid_file, 12345)
+      assert_equal "99999\n", File.read(@pid_path)
+    end
+
+    it "raises EACCES when the pid file cannot be written either" do
+      File.write(@pid_path, "12345\n")
+      File.chmod(0444, @pid_path)
+      File.chmod(0555, @dir)
+      assert_raises(Errno::EACCES) { runner_after_read.send(:remove_pid_file, 12345) }
+      assert_equal "12345\n", File.read(@pid_path)
+    end
+
+    it "leaves the target of a symlink at the pid path" do
+      target = tmp_path('remove-target')
+      File.write(target, "12345\n")
+      File.symlink(target, @pid_path)
+      File.chmod(0555, @dir)
+      Dante::Runner.new('test-process', :pid_path => @pid_path).send(:remove_pid_file, 12345)
+      assert_raises(Errno::ELOOP) { runner_after_read.send(:remove_pid_file, 12345) }
+      assert File.symlink?(@pid_path)
+      assert_equal "12345\n", File.read(target)
+    end
+
+    it "raises EACCES and leaves a pid file that has other hard links" do
+      other = tmp_path('remove-other')
+      File.write(other, "12345\n")
+      File.link(other, @pid_path)
+      File.chmod(0555, @dir)
+      assert_raises(Errno::EACCES) { runner_after_read.send(:remove_pid_file, 12345) }
+      assert_equal "12345\n", File.read(other)
+    end
+
+    it "raises EACCES without reading a FIFO at the pid path" do
+      File.mkfifo(@pid_path)
+      File.chmod(0555, @dir)
+      Timeout.timeout(5) { assert_raises(Errno::EACCES) { runner_after_read.send(:remove_pid_file, 12345) } }
+    ensure
+      File.chmod(0755, @dir)
+      File.delete(@pid_path) # teardown reads every pid file
     end
 
     it "raises ELOOP and leaves the target unwritten when the pid path is a symlink" do
