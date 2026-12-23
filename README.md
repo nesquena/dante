@@ -104,7 +104,7 @@ their own at that path. On most Linux systems `/var/run` is emptied at boot, so 
 ```
 
 will stop the daemon whose pid is in the specified pid file: it sends SIGTERM, waits up to 5 seconds for the
-daemon to exit, and then removes the pid file. If the daemon is still running, it says "Failed to kill daemonized
+daemon to exit, and then removes the pid file (or empties it, in a directory it cannot write). If the daemon is still running, it says "Failed to kill daemonized
 process" and keeps the pid file.
 
 ```
