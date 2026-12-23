@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: stopping (`-k`, `stop`), restarting, or failing to start a daemon whose pid file is handed over in a
+  directory the daemon's user cannot write now clears the pid file in place instead of raising `Errno::EACCES`
+  and leaving the dead pid behind. (@nesquena)
+
 ## 0.4.1 (2026-12-02)
 
 Changes since 0.4.0:
