@@ -356,9 +356,9 @@ module Dante
 
     # Removes the pid file if it still holds pid (another start may have replaced it).
     # In a directory the daemon cannot write (a handed-over pid file; see store_pid),
-    # truncates the pid file in place only if it still holds pid and is not a symlink.
-    # ceiling: the read and the delete are two steps, so a daemon that writes its pid between them loses its
-    # pid file; a lock on the pid file (flock) would close that window
+    # empties the pid file in place, if it is a regular file with no other links that still holds pid.
+    # ceiling: the read and the delete (or emptying) are two steps, so a daemon that writes its pid between
+    # them loses its pid file; a lock on the pid file (flock) would close that window
     def remove_pid_file(pid)
       pid_path = options[:pid_path]
       return unless read_pid(pid_path) == pid
@@ -367,6 +367,8 @@ module Dante
         File.delete(pid_path)
       rescue Errno::EACCES
         File.open(pid_path, File::RDWR | File::NOFOLLOW) do |file|
+          stat = file.stat
+          raise unless stat.file? && stat.nlink == 1 # the original Errno::EACCES
           file.truncate(0) if file.read.to_i == pid
         end
       end

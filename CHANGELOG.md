@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- Fixed: stopping (`-k`, `stop`), restarting, or failing to start a daemon whose pid file is handed over in a
-  directory the daemon's user cannot write now clears the pid file in place instead of raising `Errno::EACCES`
-  and leaving the dead pid behind. (#44, @nesquena)
+- Fixed: a daemon can use a pid file made for it in a directory its user cannot write. Stopping (`-k`) or
+  restarting it as that user, and a start whose daemon dies at once, now empty that pid file instead of raising
+  `Errno::EACCES` and leaving the dead pid in it. (#44, @nesquena)
 
 ## 0.4.1 (2026-12-02)
 

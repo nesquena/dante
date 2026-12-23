@@ -1,4 +1,5 @@
 require 'stringio'
+require 'timeout'
 require File.expand_path('../test_helper', __FILE__)
 require 'socket'
 
@@ -415,46 +416,56 @@ describe "dante runner" do
       assert_equal "", File.read(@pid_path)
     end
 
-    it "does not touch a rewritten pid file, never follows a symlink, and raises EACCES if the pid file itself is unwritable" do
+    # A runner that read pid 12345 from the pid file before it was replaced
+    def runner_after_read
+      runner = Dante::Runner.new('test-process', :pid_path => @pid_path)
+      runner.define_singleton_method(:read_pid) { |_| 12345 }
+      runner
+    end
+
+    it "leaves a pid file that another start has rewritten" do
       File.write(@pid_path, "99999\n")
       File.chmod(0555, @dir)
-      runner = Dante::Runner.new('test-process', :pid_path => @pid_path)
-      runner.send(:remove_pid_file, 12345)
+      Dante::Runner.new('test-process', :pid_path => @pid_path).send(:remove_pid_file, 12345)
+      runner_after_read.send(:remove_pid_file, 12345)
       assert_equal "99999\n", File.read(@pid_path)
+    end
 
-      # Even if another start rewrote the pid file after read_pid matched
-      raced_rewrite = Dante::Runner.new('test-process', :pid_path => @pid_path)
-      raced_rewrite.define_singleton_method(:read_pid) { |_| 12345 }
-      raced_rewrite.send(:remove_pid_file, 12345)
-      assert_equal "99999\n", File.read(@pid_path)
-
-      File.chmod(0755, @dir)
+    it "raises EACCES when the pid file cannot be written either" do
+      File.write(@pid_path, "12345\n")
       File.chmod(0444, @pid_path)
       File.chmod(0555, @dir)
-      assert_raises(Errno::EACCES) { runner.send(:remove_pid_file, 99999) }
-      assert_equal "99999\n", File.read(@pid_path)
+      assert_raises(Errno::EACCES) { runner_after_read.send(:remove_pid_file, 12345) }
+      assert_equal "12345\n", File.read(@pid_path)
+    end
 
-      target = tmp_path('symlink-remove-target')
+    it "leaves the target of a symlink at the pid path" do
+      target = tmp_path('remove-target')
       File.write(target, "12345\n")
-      File.chmod(0755, @dir)
-      File.chmod(0644, @pid_path)
-      FileUtils.rm_f(@pid_path)
       File.symlink(target, @pid_path)
       File.chmod(0555, @dir)
-      runner.send(:remove_pid_file, 12345)
+      Dante::Runner.new('test-process', :pid_path => @pid_path).send(:remove_pid_file, 12345)
+      assert_raises(Errno::ELOOP) { runner_after_read.send(:remove_pid_file, 12345) }
       assert File.symlink?(@pid_path)
       assert_equal "12345\n", File.read(target)
+    end
 
-      # Even if a symlink replaced the pid file after read_pid matched
-      raced_symlink = Dante::Runner.new('test-process', :pid_path => @pid_path)
-      raced_symlink.define_singleton_method(:read_pid) { |_| 12345 }
-      assert_raises(Errno::ELOOP) { raced_symlink.send(:remove_pid_file, 12345) }
-      assert File.symlink?(@pid_path)
-      assert_equal "12345\n", File.read(target)
+    it "raises EACCES and leaves a pid file that has other hard links" do
+      other = tmp_path('remove-other')
+      File.write(other, "12345\n")
+      File.link(other, @pid_path)
+      File.chmod(0555, @dir)
+      assert_raises(Errno::EACCES) { runner_after_read.send(:remove_pid_file, 12345) }
+      assert_equal "12345\n", File.read(other)
+    end
+
+    it "raises EACCES without reading a FIFO at the pid path" do
+      File.mkfifo(@pid_path)
+      File.chmod(0555, @dir)
+      Timeout.timeout(5) { assert_raises(Errno::EACCES) { runner_after_read.send(:remove_pid_file, 12345) } }
     ensure
-      File.chmod(0755, @dir) if @dir && File.exist?(@dir)
-      File.chmod(0644, @pid_path) if @pid_path && File.exist?(@pid_path) && !File.symlink?(@pid_path)
-      FileUtils.rm_f(@pid_path) if @pid_path
+      File.chmod(0755, @dir)
+      File.delete(@pid_path) # teardown reads every pid file
     end
 
     it "raises ELOOP and leaves the target unwritten when the pid path is a symlink" do
