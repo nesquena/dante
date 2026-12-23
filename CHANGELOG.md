@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.2 (2026-12-23)
+
+Changes since 0.4.1:
 
 - Fixed: a daemon can use a pid file made for it in a directory its user cannot write. Stopping (`-k`) or
   restarting it as that user, and a start whose daemon dies at once, now empty that pid file instead of raising
