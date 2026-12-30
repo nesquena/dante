@@ -1226,6 +1226,29 @@ describe "dante runner" do
       assert_equal "Daemonized process couldn't be started\nfalse\n", run_program(script, crash_pid_path, @logfile, 'crash')
       refute File.exist?(crash_pid_path), "the dead daemon's pid file was left behind"
     end
+
+    it "writes what the daemon prints to $stderr to the log file at once" do
+      run_program(<<-RUBY, @pid_path, @logfile)
+        Dante::Runner.new('test-process', :daemonize => true, :pid_path => ARGV[0], :log_path => ARGV[1]) {
+          $stderr.puts "an error"
+          sleep 30 }.execute
+      RUBY
+      daemon_pid(@pid_path) # stops it in teardown
+
+      wait_for_output(@logfile, /^an error$/)
+    end
+
+    it "writes $stderr and $stdout to the log file in order, and at once, in the foreground" do
+      run_program(<<-RUBY, @logfile)
+        Dante::Runner.new('test-process', :log_path => ARGV[0]) {
+          $stderr.puts "an error"
+          $stdout.puts "Started"
+          exit!(0) # flushes nothing
+        }.execute
+      RUBY
+
+      assert_equal "an error\nStarted\n", File.read(@logfile)
+    end
   end # program of its own
 
   describe "with the -p option" do

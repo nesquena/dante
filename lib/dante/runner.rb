@@ -451,9 +451,9 @@ module Dante
         # (less the umask) if absent. An existing log file keeps its mode; a symlink is
         # followed.
         reopen_stream($stdout, log_path, 'a', 0644)
-        # Redirect $stderr to $stdout
-        $stderr.reopen $stdout
         $stdout.sync = true
+        # Redirect $stderr to $stdout, whose sync mode it takes on
+        $stderr.reopen $stdout
       else # redirect to /dev/null
         # We're not bothering to sync if we're dumping to /dev/null
         # because /dev/null doesn't care about buffered output
