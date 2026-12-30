@@ -59,7 +59,7 @@ describe "dante runner" do
       started = tmp_path('started')
       status = nil
       output = capture_stdout {
-        pid = fork { Dante::Runner.new('test-process') { File.write(started, ""); sleep 100 }.execute }
+        pid = fork { Dante::Runner.new('test-process') { File.write(started, ""); sleep 10; exit!(3) }.execute }
         wait_for_output(started)
         Process.kill('TERM', pid)
         status = Process.wait2(pid).last }
@@ -264,16 +264,19 @@ describe "dante runner" do
     end
 
     it "stops through its TERM handler as soon as its pid file names it" do
+      signalled = tmp_path('signalled')
       eager_stop = Class.new(Dante::Runner) do
         define_method(:store_pid) do |pid|
           super(pid)
+          File.write(signalled, pid.to_s)
           Process.kill('TERM', pid)
           sleep 10
         end
       end
       output = capture_stdout {
         eager_stop.new('test-process', :daemonize => true, :pid_path => tmp_path('eager.pid'), :log_path => @logfile) {
-          sleep 100 }.execute }
+          sleep 100 }.execute
+        wait_for_exit(daemon_pid(signalled)) }
 
       assert_match(/Trying to stop test-process/, output)
     end
@@ -1410,7 +1413,7 @@ describe "dante runner" do
         ['--pid', '/tmp/a.pid'] => { :pid_path => '/tmp/a.pid' },
         ['--daemon'] => { :daemonize => true },
         ['--log', '/tmp/a.log'] => { :log_path => '/tmp/a.log' },
-        ['--kill'] => { :kill => nil },
+        ['--kill', '1234'] => { :kill => '1234' },
         ['--user', 'alice'] => { :user => 'alice' },
         ['--group', 'staff'] => { :group => 'staff' },
         ['--force'] => { :force => true } }.each do |argv, expected|
