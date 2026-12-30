@@ -54,6 +54,21 @@ describe "dante runner" do
     end
   end # daemonize false
 
+  describe "with no daemonize, stopped with TERM" do
+    it "stops through its TERM handler" do
+      started = tmp_path('started')
+      status = nil
+      output = capture_stdout {
+        pid = fork { Dante::Runner.new('test-process') { File.write(started, ""); sleep 10; exit!(3) }.execute }
+        wait_for_output(started)
+        Process.kill('TERM', pid)
+        status = Process.wait2(pid).last }
+
+      assert_equal 0, status.exitstatus, status.inspect
+      assert_match(/Trying to stop test-process/, output)
+    end
+  end # stopped in the foreground
+
   describe "with daemonize flag" do
     before do
       @process = TestingProcess.new('b', @tmpdir)
@@ -134,7 +149,7 @@ describe "dante runner" do
       wait_for_output(@logfile, /The rescuer/)
     end
 
-    it "can be stopped without force flag" do
+    it "can be stopped with the force flag" do
       refute_equal 0, @pid = daemon_pid(@pid_path)
       @stop_output = capture_stdout { @runner.stop }
       @output = File.read(@logfile)
@@ -246,6 +261,24 @@ describe "dante runner" do
       wait_for_exit(@pid)
 
       assert_match(/Trying to stop test-process/, File.read(@logfile))
+    end
+
+    it "stops through its TERM handler as soon as its pid file names it" do
+      signalled = tmp_path('signalled')
+      eager_stop = Class.new(Dante::Runner) do
+        define_method(:store_pid) do |pid|
+          super(pid)
+          File.write(signalled, pid.to_s)
+          Process.kill('TERM', pid)
+          sleep 10
+        end
+      end
+      output = capture_stdout {
+        eager_stop.new('test-process', :daemonize => true, :pid_path => tmp_path('eager.pid'), :log_path => @logfile) {
+          sleep 100 }.execute
+        wait_for_exit(daemon_pid(signalled)) }
+
+      assert_match(/Trying to stop test-process/, output)
     end
   end # stopped while starting up
 
@@ -529,6 +562,16 @@ describe "dante runner" do
       assert_equal "600", "%o" % (File.stat(target).mode & 0777)
     end
   end # existing log file
+
+  describe "with a log file in a directory that does not exist" do
+    it "creates the directory" do
+      logfile = tmp_path('new/logs/dante.log')
+      capture_stdout {
+        Process.wait(fork { Dante::Runner.new('test-process', :log_path => logfile) { puts "Started" }.execute }) }
+
+      assert_equal "Started\n", (File.read(logfile) if File.exist?(logfile))
+    end
+  end # new log directory
 
   describe "with the standard streams connected to a socket" do
     # Runs the block in a forked child whose stdin, stdout and stderr are one end of a
@@ -876,6 +919,17 @@ describe "dante runner" do
         assert_equal ["Process is already started\n"], output.lines.grep_v(/: warning: /), off.inspect
         assert_equal "#{@pid}\n", File.read(@pid_path), off.inspect
         assert process_alive?(@pid), off.inspect
+      end
+    end
+
+    it "keeps the daemon running when the options hook refuses a stop or a restart" do
+      [:kill, :restart].each do |action|
+        runner = Dante::Runner.new('test-process', @run_options.merge(action => true)) { sleep 100 }
+        runner.verify_options_hook = lambda { |_opts| raise ArgumentError, "refused" }
+        capture_stdout { assert_raises(ArgumentError) { runner.execute } }
+
+        assert process_alive?(@pid), "#{action} stopped the daemon"
+        assert_equal "#{@pid}\n", File.read(@pid_path), action.inspect
       end
     end
 
@@ -1245,7 +1299,7 @@ describe "dante runner" do
 
   describe "with parsing options" do
     before do
-      ARGV.replace(['-t test_text'])
+      ARGV.replace(['-t', 'test_text'])
       @process = TestingProcess.new('a', @tmpdir)
       @runner = Dante::Runner.new('test-process')
       @runner.with_options do |opts|
@@ -1260,7 +1314,7 @@ describe "dante runner" do
 
     it "prints correct data" do
       @output = File.read(@process.tmp_path)
-      assert_match(/test_text/, @output)
+      assert_match(/^Data is: test_text$/, @output)
     end
 
     it "starts successfully when executed" do
@@ -1282,6 +1336,13 @@ describe "dante runner" do
 
     it "prints correct stdout" do
       assert_match(/test-process - Test process banana/, @stdout)
+    end
+
+    it "prints the same with -?" do
+      ARGV.replace(['-?'])
+      output = capture_stdout { assert_raises(SystemExit) { @runner.execute { @process.run_a! } } }
+
+      assert_equal @stdout, output
     end
   end # help
 
@@ -1355,17 +1416,41 @@ describe "dante runner" do
       assert_equal true, runner.daemon_stopped?
     end
 
-    it "parses -u and -G into options[:user] and options[:group]" do
-      parsed = nil
-      runner = Dante::Runner.new('test-cli', :argv => ['-u', 'alice', '-G', 'staff'])
-      runner.verify_options_hook = lambda do |opts|
-        parsed = opts.dup
-        throw :parsed
-      end
+    # The options a runner given argv has when it runs its hook, before it starts or
+    # stops anything.
+    def parse(*argv)
+      runner = Dante::Runner.new('test-cli', :argv => argv)
+      runner.verify_options_hook = lambda { |opts| throw :parsed, opts }
       catch(:parsed) { runner.execute }
+    end
+
+    it "parses -u and -G into options[:user] and options[:group]" do
+      parsed = parse('-u', 'alice', '-G', 'staff')
 
       assert_equal 'alice', parsed[:user]
       assert_equal 'staff', parsed[:group]
+    end
+
+    it "takes the long form of each flag" do
+      { ['--port', '1234'] => { :port => 1234 },
+        ['--pid', '/tmp/a.pid'] => { :pid_path => '/tmp/a.pid' },
+        ['--daemon'] => { :daemonize => true },
+        ['--log', '/tmp/a.log'] => { :log_path => '/tmp/a.log' },
+        ['--kill', '1234'] => { :kill => '1234' },
+        ['--user', 'alice'] => { :user => 'alice' },
+        ['--group', 'staff'] => { :group => 'staff' },
+        ['--force'] => { :force => true } }.each do |argv, expected|
+        assert_equal parse.merge(:argv => argv).merge(expected), parse(*argv), argv.inspect
+      end
+    end
+
+    it "makes a relative -P path absolute" do
+      assert_equal File.expand_path('dante.pid'), parse('-P', 'dante.pid')[:pid_path]
+    end
+
+    it "defaults to host 0.0.0.0 and a pid file in /var/run named after the program" do
+      assert_equal '0.0.0.0', parse[:host]
+      assert_equal '/var/run/test-cli.pid', parse[:pid_path]
     end
   end # CLI flags
 end
