@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: with a log file, what the program prints to `$stderr` is written to the log at once, as what it prints to
+  `$stdout` already was. It was held back until the program exited or printed enough to fill a buffer, and lost if
+  the program was killed with SIGKILL. `warn` was not affected. (#46, @nesquena)
+
 ## 0.4.2 (2026-12-23)
 
 Changes since 0.4.1:
