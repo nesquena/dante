@@ -62,7 +62,7 @@ module Dante
       if options.fetch(:kill, false) != false
         self.stop
       else # create process
-        self.stop if options.fetch(:restart, false) != false
+        write_through { self.stop } if options.fetch(:restart, false) != false
 
         # If a username, uid, groupname, or gid is passed,
         # drop privileges accordingly.
@@ -132,7 +132,7 @@ module Dante
     end
 
     def start
-      log "Starting #{@name} service..."
+      write_through { log "Starting #{@name} service..." }
 
       # A daemon has redirected its output already
       redirect_output! if options[:log_path] && !options[:daemonize]
@@ -170,7 +170,7 @@ module Dante
     end
 
     def restart
-      self.stop
+      write_through { self.stop }
       start_service
     end
 
@@ -480,6 +480,27 @@ module Dante
         sleep(interval)
       end
       elapsed_seconds < timeout_seconds
+    end
+
+    # Runs the block, which stops the old daemon or logs before a start, so that its messages
+    # can't end the restart or the start: they are written at once, where log ignores an error,
+    # and with SIGPIPE ignored. Left in $stdout's buffer, they would fail when dante forks or
+    # redirects $stdout, with the old daemon stopped. So would what the program printed before:
+    # it is written first, for its error to come while the old daemon runs.
+    def write_through
+      output = $stdout
+      like_io = [:closed?, :sync, :sync=, :flush].all? { |name| output.respond_to?(name) }
+      buffered = like_io && !output.closed? && !output.sync
+
+      output.flush if buffered && (options[:daemonize] || options[:log_path])
+      sigpipe = trap('PIPE', 'IGNORE')
+      begin
+        output.sync = true if buffered
+        yield
+      ensure
+        output.sync = false if buffered
+        trap('PIPE', sigpipe || 'DEFAULT') # nil: Ruby's own handler, which DEFAULT puts back
+      end
     end
 
     # A message that can't be written is lost, rather than keeping dante from starting or
