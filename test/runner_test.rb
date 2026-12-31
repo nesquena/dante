@@ -602,15 +602,28 @@ describe "dante runner" do
     end
   end # existing log file
 
-  describe "with a log file in a directory that does not exist" do
-    it "creates the directory" do
+  describe "with a log file" do
+    it "creates the log's directory" do
       logfile = tmp_path('new/logs/dante.log')
       capture_stdout {
         Process.wait(fork { Dante::Runner.new('test-process', :log_path => logfile) { puts "Started" }.execute }) }
 
       assert_equal "Started\n", (File.read(logfile) if File.exist?(logfile))
     end
-  end # new log directory
+
+    it "runs the program when the output it had before can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      logfile = tmp_path('dante.log')
+      pid = fork do
+        $stdout.reopen('/dev/full', 'w')
+        $stdout.sync = false # buffered, as output that is not a terminal is
+        Dante::Runner.new('test-process', :log_path => logfile) { puts "Started" }.execute
+      end
+      Process.wait(pid)
+
+      assert_equal "Started\n", (File.read(logfile) if File.exist?(logfile))
+    end
+  end # log file
 
   describe "with daemonize flag and a log that can't be written" do
     it "starts and stops the daemon, though the program rescues errors" do
@@ -946,6 +959,25 @@ describe "dante runner" do
       assert_equal true, result
       assert_match(/Daemonized process killed after term.*Daemon has started successfully/m, output)
       refute process_alive?(@pid), "the first daemon is still running"
+      wait_for_output(second_started)
+      new_pid = daemon_pid(@pid_path)
+      refute_equal @pid, new_pid
+      assert process_alive?(new_pid)
+    end
+
+    it "starts a new daemon with :restart when the caller's own output can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      second_started = tmp_path('second-started')
+      caller_pid = fork do
+        $stdout.reopen('/dev/full', 'w')
+        $stdout.sync = false # buffered, as output that is not a terminal is
+        Dante::Runner.new('test-process', @run_options.merge(:restart => true)) {
+          File.write(second_started, ""); sleep 100 }.execute
+        exit!(0)
+      end
+      Process.wait(caller_pid)
+
+      assert_equal 0, $?.exitstatus, $?.inspect
       wait_for_output(second_started)
       new_pid = daemon_pid(@pid_path)
       refute_equal @pid, new_pid

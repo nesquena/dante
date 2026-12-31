@@ -486,7 +486,16 @@ module Dante
     # stopping the program: the log's disk is full, say, or a signal handler logs while the
     # program is writing (a ThreadError).
     def log(message)
-      puts message
+      output = $stdout
+      return puts(message) unless output.is_a?(IO) && !output.sync
+
+      # Unbuffered, or the error would come later: when dante forks or redirects the output
+      begin
+        output.sync = true
+        puts message
+      ensure
+        output.sync = false
+      end
     rescue StandardError
     end
 
