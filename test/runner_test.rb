@@ -602,15 +602,28 @@ describe "dante runner" do
     end
   end # existing log file
 
-  describe "with a log file in a directory that does not exist" do
-    it "creates the directory" do
+  describe "with a log file" do
+    it "creates the log's directory" do
       logfile = tmp_path('new/logs/dante.log')
       capture_stdout {
         Process.wait(fork { Dante::Runner.new('test-process', :log_path => logfile) { puts "Started" }.execute }) }
 
       assert_equal "Started\n", (File.read(logfile) if File.exist?(logfile))
     end
-  end # new log directory
+
+    it "runs the program when the output it had before can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      logfile = tmp_path('dante.log')
+      pid = fork do
+        $stdout.reopen('/dev/full', 'w')
+        $stdout.sync = false # buffered, as output that is not a terminal is
+        Dante::Runner.new('test-process', :log_path => logfile) { puts "Started" }.execute
+      end
+      Process.wait(pid)
+
+      assert_equal "Started\n", (File.read(logfile) if File.exist?(logfile))
+    end
+  end # log file
 
   describe "with daemonize flag and a log that can't be written" do
     it "starts and stops the daemon, though the program rescues errors" do
@@ -947,6 +960,78 @@ describe "dante runner" do
       assert_match(/Daemonized process killed after term.*Daemon has started successfully/m, output)
       refute process_alive?(@pid), "the first daemon is still running"
       wait_for_output(second_started)
+      new_pid = daemon_pid(@pid_path)
+      refute_equal @pid, new_pid
+      assert process_alive?(new_pid)
+    end
+
+    it "starts a new daemon with :restart when the caller's own output can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      status = restart_in_child { $stdout.reopen('/dev/full', 'w') }
+
+      assert_equal 0, status.exitstatus, status.inspect
+      assert_restarted
+    end
+
+    { :execute => false, :restart => true }.each do |method, sync|
+      it "starts a new daemon with ##{method} when its reader leaves and SIGPIPE ends the caller, #{sync ? 'un' : ''}buffered" do
+        reader, writer = IO.pipe
+        status = restart_in_child(method, sync, proc { writer.close; reader.gets; reader.close }) {
+          reader.close
+          $stdout.reopen(writer)
+          writer.close
+          trap('PIPE', 'SYSTEM_DEFAULT') }
+
+        assert_restarted
+        # The handler is back: unbuffered, the message after the start ends the caller
+        assert_equal (sync ? Signal.list['PIPE'] : 0), status.termsig.to_i, status.inspect
+      end
+    end
+
+    it "keeps the daemon running with :restart when what the caller printed before can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      status = restart_in_child {
+        $stdout.reopen('/dev/full', 'w')
+        $stdout.sync = false
+        $stderr.reopen(File::NULL)
+        puts "restarting" }
+
+      refute_equal 0, status.exitstatus
+      assert process_alive?(@pid), "the daemon was stopped"
+      assert_equal "#{@pid}\n", File.read(@pid_path)
+    end
+
+    it "runs the program in the foreground with :restart when what it printed before can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      ran = tmp_path('ran')
+      @run_options = { :pid_path => @pid_path }
+      status = restart_in_child(:execute, false, nil, proc { File.write(ran, "") }) {
+        $stdout.reopen('/dev/full', 'w')
+        $stdout.sync = false
+        puts "restarting" }
+
+      assert_equal 0, status.exitstatus, status.inspect
+      assert File.exist?(ran), "the program did not run"
+      refute process_alive?(@pid), "the daemon is still running"
+    end
+
+    # Restarts the daemon from a child process, once the block has set up its output, and
+    # returns the child's status: 0 if $stdout's sync mode is what it was. meanwhile runs in
+    # this process.
+    def restart_in_child(method = :execute, sync = false, meanwhile = nil, service = proc { sleep 100 })
+      child = fork do
+        yield
+        $stdout.sync = sync # false, buffered, as output that is not a terminal is
+        Dante::Runner.new('test-process', @run_options.merge(:restart => true), &service).public_send(method)
+        exit!($stdout.sync == sync ? 0 : 4)
+      end
+      meanwhile.call if meanwhile
+      Process.wait2(child).last
+    end
+
+    def assert_restarted
+      refute process_alive?(@pid), "the first daemon is still running"
+      assert File.size?(@pid_path), "no new daemon was started"
       new_pid = daemon_pid(@pid_path)
       refute_equal @pid, new_pid
       assert process_alive?(new_pid)
