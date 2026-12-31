@@ -87,6 +87,25 @@ describe "dante runner" do
         assert_equal 0, status.exitstatus, "#{signal}: #{status.inspect}"
       end
     end
+
+    it "stops on TERM when its message can't be written from a signal handler and the program rescues errors" do
+      started = tmp_path('started')
+      pid = fork do
+        Dante::Runner.new('test-process') {
+          lock = Mutex.new # locking it in a signal handler raises ThreadError
+          output = Object.new
+          output.define_singleton_method(:write) { |*args| lock.synchronize { args.join.bytesize } }
+          $stdout = output
+          File.write(started, "")
+          100.times { begin; sleep 0.1; rescue => e; end }
+          exit!(3) }.execute
+      end
+      wait_for_output(started)
+      Process.kill('TERM', pid)
+      status = Process.wait2(pid).last
+
+      assert_equal 0, status.exitstatus, status.inspect
+    end
   end # stopped in the foreground
 
   describe "with daemonize flag" do

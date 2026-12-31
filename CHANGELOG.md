@@ -6,10 +6,11 @@
   `$stdout` already was. It was held back until the program exited or printed enough to fill a buffer, and lost if
   the program was killed with SIGKILL. A write that fails, on a full disk for example, now raises at the
   `$stderr.puts` that made it, as with `$stdout`: rescue it there if the program should carry on. (#46, @nesquena)
-- Fixed: a message of dante's own that can't be written, because the log's disk is full for example, no longer keeps
-  a program from starting or stopping. A daemon couldn't start, and one that rescues errors in its main loop kept
-  running after TERM (`-k`, a restart), or INT with `:debug => false`. One that doesn't rescue them stopped with that
-  error, and now exits with status 0, as in any other stop. (#49, @nesquena)
+- Fixed: a message of dante's own that can't be written no longer keeps a program from starting or stopping. When the
+  log's disk was full, a daemon couldn't start. A program that rescues errors in its main loop kept running after TERM
+  (`-k`, a restart), or INT with `:debug => false`, if the disk was full or the signal arrived while it was writing to
+  the log. One that doesn't rescue them stopped with that error, and now exits with status 0, as in any other stop.
+  (#49, @nesquena)
 
 ## 0.4.2 (2026-12-23)
 
