@@ -132,13 +132,10 @@ module Dante
     end
 
     def start
+      write_through { log "Starting #{@name} service..." }
+
       # A daemon has redirected its output already
-      if options[:log_path] && !options[:daemonize]
-        write_through { log "Starting #{@name} service..." }
-        redirect_output!
-      else
-        log "Starting #{@name} service..."
-      end
+      redirect_output! if options[:log_path] && !options[:daemonize]
 
       trap_signals
 
@@ -485,22 +482,23 @@ module Dante
       elapsed_seconds < timeout_seconds
     end
 
-    # Writes what the block logs at once. Left in $stdout's buffer, it would be written when
-    # dante forks or redirects $stdout, and an error or a SIGPIPE there would leave a restart
-    # with the old daemon stopped and no new one. What the program printed before is written
-    # first, so that an error in it comes before the block.
+    # Runs the block, which stops the old daemon or logs before a start, so that its messages
+    # can't end the restart or the start: they are written at once, where log ignores an error,
+    # and with SIGPIPE ignored. Left in $stdout's buffer, they would fail when dante forks or
+    # redirects $stdout, with the old daemon stopped. So would what the program printed before:
+    # it is written first, for its error to come while the old daemon runs.
     def write_through
       output = $stdout
       like_io = [:closed?, :sync, :sync=, :flush].all? { |name| output.respond_to?(name) }
-      return yield if !like_io || output.closed? || output.sync
+      buffered = like_io && !output.closed? && !output.sync
 
-      output.flush
+      output.flush if buffered && (options[:daemonize] || options[:log_path])
       sigpipe = trap('PIPE', 'IGNORE')
       begin
-        output.sync = true
+        output.sync = true if buffered
         yield
       ensure
-        output.sync = false
+        output.sync = false if buffered
         trap('PIPE', sigpipe || 'DEFAULT') # nil: Ruby's own handler, which DEFAULT puts back
       end
     end

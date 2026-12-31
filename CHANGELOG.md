@@ -14,8 +14,8 @@
 - Fixed: a restart no longer leaves nothing running when dante's messages can't be written to its output, on a full
   disk or to a closed pipe for example. They were held back in a buffer, and the error came once the old daemon had
   stopped. They are now written at once, and lost if they can't be. If what the program printed before the restart
-  can't be written, the error comes before the old daemon is stopped. A program run in the foreground with a log file
-  now starts too when dante's message can't be written. (#51, @nesquena)
+  of a daemon can't be written, the error comes before the old one is stopped. A program run in the foreground with a
+  log file now starts too when dante's message can't be written. (#51, @nesquena)
 
 ## 0.4.2 (2026-12-23)
 
