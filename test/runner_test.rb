@@ -54,7 +54,7 @@ describe "dante runner" do
     end
   end # daemonize false
 
-  describe "with no daemonize, stopped with TERM" do
+  describe "with no daemonize, stopped with a signal" do
     it "stops through its TERM handler" do
       started = tmp_path('started')
       status = nil
@@ -66,6 +66,45 @@ describe "dante runner" do
 
       assert_equal 0, status.exitstatus, status.inspect
       assert_match(/Trying to stop test-process/, output)
+    end
+
+    it "stops on TERM and INT when it can't write its message and the program rescues errors" do
+      %w(TERM INT).each do |signal|
+        started = tmp_path("started-#{signal}")
+        pid = fork do
+          Dante::Runner.new('test-process', :debug => false) { # with :debug, INT writes no message
+            reader, writer = IO.pipe
+            reader.close
+            $stdout.reopen(writer) # writing to it raises Errno::EPIPE
+            File.write(started, "")
+            100.times { begin; sleep 0.1; rescue => e; end }
+            exit!(3) }.execute
+        end
+        wait_for_output(started)
+        Process.kill(signal, pid)
+        status = Process.wait2(pid).last
+
+        assert_equal 0, status.exitstatus, "#{signal}: #{status.inspect}"
+      end
+    end
+
+    it "stops on TERM when its message can't be written from a signal handler and the program rescues errors" do
+      started = tmp_path('started')
+      pid = fork do
+        Dante::Runner.new('test-process') {
+          lock = Mutex.new # locking it in a signal handler raises ThreadError
+          output = Object.new
+          output.define_singleton_method(:write) { |*args| lock.synchronize { args.join.bytesize } }
+          $stdout = output
+          File.write(started, "")
+          100.times { begin; sleep 0.1; rescue => e; end }
+          exit!(3) }.execute
+      end
+      wait_for_output(started)
+      Process.kill('TERM', pid)
+      status = Process.wait2(pid).last
+
+      assert_equal 0, status.exitstatus, status.inspect
     end
   end # stopped in the foreground
 
@@ -572,6 +611,26 @@ describe "dante runner" do
       assert_equal "Started\n", (File.read(logfile) if File.exist?(logfile))
     end
   end # new log directory
+
+  describe "with daemonize flag and a log that can't be written" do
+    it "starts and stops the daemon, though the program rescues errors" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      started = tmp_path('started')
+      pid_path = tmp_path('dante.pid')
+      result = nil
+      output = capture_stdout {
+        result = Dante::Runner.new('test-process', :daemonize => true, :pid_path => pid_path, :log_path => '/dev/full') {
+          File.write(started, "")
+          loop { begin; sleep 0.1; rescue => e; end } }.execute }
+
+      assert_equal true, result, output
+      wait_for_output(started)
+      pid = daemon_pid(pid_path)
+      capture_stdout { Dante::Runner.new('test-process', :pid_path => pid_path).stop }
+
+      refute process_alive?(pid), "the daemon is still running"
+    end
+  end # unwritable log
 
   describe "with the standard streams connected to a socket" do
     # Runs the block in a forked child whose stdin, stdout and stderr are one end of a

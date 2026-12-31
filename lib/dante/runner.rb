@@ -482,8 +482,12 @@ module Dante
       elapsed_seconds < timeout_seconds
     end
 
+    # A message that can't be written is lost, rather than keeping dante from starting or
+    # stopping the program: the log's disk is full, say, or a signal handler logs while the
+    # program is writing (a ThreadError).
     def log(message)
       puts message
+    rescue StandardError
     end
 
   end
