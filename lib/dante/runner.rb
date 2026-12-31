@@ -62,7 +62,7 @@ module Dante
       if options.fetch(:kill, false) != false
         self.stop
       else # create process
-        self.stop if options.fetch(:restart, false) != false
+        write_through { self.stop } if options.fetch(:restart, false) != false
 
         # If a username, uid, groupname, or gid is passed,
         # drop privileges accordingly.
@@ -132,10 +132,13 @@ module Dante
     end
 
     def start
-      log "Starting #{@name} service..."
-
       # A daemon has redirected its output already
-      redirect_output! if options[:log_path] && !options[:daemonize]
+      if options[:log_path] && !options[:daemonize]
+        write_through { log "Starting #{@name} service..." }
+        redirect_output!
+      else
+        log "Starting #{@name} service..."
+      end
 
       trap_signals
 
@@ -170,7 +173,7 @@ module Dante
     end
 
     def restart
-      self.stop
+      write_through { self.stop }
       start_service
     end
 
@@ -482,20 +485,31 @@ module Dante
       elapsed_seconds < timeout_seconds
     end
 
+    # Writes what the block logs at once. Left in $stdout's buffer, it would be written when
+    # dante forks or redirects $stdout, and an error or a SIGPIPE there would leave a restart
+    # with the old daemon stopped and no new one. What the program printed before is written
+    # first, so that an error in it comes before the block.
+    def write_through
+      output = $stdout
+      like_io = [:closed?, :sync, :sync=, :flush].all? { |name| output.respond_to?(name) }
+      return yield if !like_io || output.closed? || output.sync
+
+      output.flush
+      sigpipe = trap('PIPE', 'IGNORE')
+      begin
+        output.sync = true
+        yield
+      ensure
+        output.sync = false
+        trap('PIPE', sigpipe || 'DEFAULT') # nil: Ruby's own handler, which DEFAULT puts back
+      end
+    end
+
     # A message that can't be written is lost, rather than keeping dante from starting or
     # stopping the program: the log's disk is full, say, or a signal handler logs while the
     # program is writing (a ThreadError).
     def log(message)
-      output = $stdout
-      return puts(message) unless output.is_a?(IO) && !output.sync
-
-      # Unbuffered, or the error would come later: when dante forks or redirects the output
-      begin
-        output.sync = true
-        puts message
-      ensure
-        output.sync = false
-      end
+      puts message
     rescue StandardError
     end
 

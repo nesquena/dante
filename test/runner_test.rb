@@ -967,18 +967,52 @@ describe "dante runner" do
 
     it "starts a new daemon with :restart when the caller's own output can't be written" do
       skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
-      second_started = tmp_path('second-started')
-      caller_pid = fork do
+      status = restart_in_child { $stdout.reopen('/dev/full', 'w') }
+
+      assert_equal 0, status.exitstatus, status.inspect
+      assert_restarted
+    end
+
+    it "starts a new daemon with :restart when the reader of its messages leaves and SIGPIPE ends the caller" do
+      reader, writer = IO.pipe
+      restart_in_child(proc { writer.close; reader.gets; reader.close }) {
+        reader.close
+        $stdout.reopen(writer)
+        writer.close
+        trap('PIPE', 'SYSTEM_DEFAULT') }
+
+      assert_restarted
+    end
+
+    it "keeps the daemon running with :restart when what the caller printed before can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      status = restart_in_child {
         $stdout.reopen('/dev/full', 'w')
+        $stdout.sync = false
+        $stderr.reopen(File::NULL)
+        puts "restarting" }
+
+      refute_equal 0, status.exitstatus
+      assert process_alive?(@pid), "the daemon was stopped"
+      assert_equal "#{@pid}\n", File.read(@pid_path)
+    end
+
+    # Restarts the daemon from a child process, once the block has set up its output, and
+    # returns the child's status. meanwhile runs in this process.
+    def restart_in_child(meanwhile = nil)
+      child = fork do
+        yield
         $stdout.sync = false # buffered, as output that is not a terminal is
-        Dante::Runner.new('test-process', @run_options.merge(:restart => true)) {
-          File.write(second_started, ""); sleep 100 }.execute
+        Dante::Runner.new('test-process', @run_options.merge(:restart => true)) { sleep 100 }.execute
         exit!(0)
       end
-      Process.wait(caller_pid)
+      meanwhile.call if meanwhile
+      Process.wait2(child).last
+    end
 
-      assert_equal 0, $?.exitstatus, $?.inspect
-      wait_for_output(second_started)
+    def assert_restarted
+      refute process_alive?(@pid), "the first daemon is still running"
+      assert File.size?(@pid_path), "no new daemon was started"
       new_pid = daemon_pid(@pid_path)
       refute_equal @pid, new_pid
       assert process_alive?(new_pid)

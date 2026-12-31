@@ -11,9 +11,11 @@
   (`-k`, a restart), or INT with `:debug => false`, if the disk was full or the signal arrived while it was writing to
   the log. One that doesn't rescue them stopped with that error, and now exits with status 0, as in any other stop.
   (#49, @nesquena)
-- Fixed: a restart whose own output can't be written, on a full disk or to a closed pipe for example, starts the new
-  daemon. dante's messages were held back in a buffer, and the error came once the old daemon had stopped, so neither
-  was running. A program run in the foreground with a log file now starts there too. (#51, @nesquena)
+- Fixed: a restart no longer leaves nothing running when dante's messages can't be written to its output, on a full
+  disk or to a closed pipe for example. They were held back in a buffer, and the error came once the old daemon had
+  stopped. They are now written at once, and lost if they can't be. If what the program printed before the restart
+  can't be written, the error comes before the old daemon is stopped. A program run in the foreground with a log file
+  now starts too when dante's message can't be written. (#51, @nesquena)
 
 ## 0.4.2 (2026-12-23)
 
