@@ -179,7 +179,7 @@ module Dante
         raise Interrupt
         sleep 1
       else
-        log "Interrupt received; stopping #{@name}"
+        log_stopping "Interrupt received; stopping #{@name}"
       end
     end
 
@@ -298,9 +298,17 @@ module Dante
       }
 
       trap("TERM"){
-        log "Trying to stop #{@name}..."
+        log_stopping "Trying to stop #{@name}..."
         exit
       }
+    end
+
+    # Logs a message from a signal handler that exits next. If it can't be written (a full
+    # disk, say), the handler must still exit: the error would reach the program, which may
+    # rescue it and carry on.
+    def log_stopping(message)
+      log message
+    rescue StandardError
     end
 
     # Writes pid to a new file in the pid file's directory and renames it into place, so

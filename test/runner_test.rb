@@ -54,7 +54,7 @@ describe "dante runner" do
     end
   end # daemonize false
 
-  describe "with no daemonize, stopped with TERM" do
+  describe "with no daemonize, stopped with a signal" do
     it "stops through its TERM handler" do
       started = tmp_path('started')
       status = nil
@@ -66,6 +66,26 @@ describe "dante runner" do
 
       assert_equal 0, status.exitstatus, status.inspect
       assert_match(/Trying to stop test-process/, output)
+    end
+
+    it "stops on TERM and INT when it can't write its message and the program rescues errors" do
+      %w(TERM INT).each do |signal|
+        started = tmp_path("started-#{signal}")
+        pid = fork do
+          Dante::Runner.new('test-process', :debug => false) { # with :debug, INT writes no message
+            reader, writer = IO.pipe
+            reader.close
+            $stdout.reopen(writer) # writing to it raises Errno::EPIPE
+            File.write(started, "")
+            100.times { begin; sleep 0.1; rescue => e; end }
+            exit!(3) }.execute
+        end
+        wait_for_output(started)
+        Process.kill(signal, pid)
+        status = Process.wait2(pid).last
+
+        assert_equal 0, status.exitstatus, "#{signal}: #{status.inspect}"
+      end
     end
   end # stopped in the foreground
 

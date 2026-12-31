@@ -6,6 +6,9 @@
   `$stdout` already was. It was held back until the program exited or printed enough to fill a buffer, and lost if
   the program was killed with SIGKILL. A write that fails, on a full disk for example, now raises at the
   `$stderr.puts` that made it, as with `$stdout`: rescue it there if the program should carry on. (#46, @nesquena)
+- Fixed: a program that rescues errors in its main loop now stops on TERM (`-k`, a restart) when its log can't be
+  written, on a full disk for example, and on INT with `:debug => false`. The message dante logs before exiting raised
+  an error there, which the program could rescue and keep running. (#49, @nesquena)
 
 ## 0.4.2 (2026-12-23)
 
