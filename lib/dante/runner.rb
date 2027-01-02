@@ -80,6 +80,13 @@ module Dante
          options[:log_path] = "/var/log/#{@name}.log"
       end
 
+      # fork writes out what $stdout holds. When that isn't STDOUT, the daemon would print again
+      # what STDOUT holds.
+      begin
+        STDOUT.flush
+      rescue SystemCallError, IOError # a full disk, or closed
+      end
+
       # Start process: a session leader forks the daemon, then exits with success only
       # if the daemon is still running START_GRACE seconds later. As the daemon's parent
       # it sees the daemon exit at once, where the pid file cannot tell.
@@ -91,7 +98,12 @@ module Dante
             # Handle INT and TERM before the pid file tells the caller we have started
             trap_signals
             store_pid(Process.pid)
-            redirect_output!
+            begin
+              redirect_output!
+            rescue TypeError, NoMethodError # a StringIO, as in a test that captures output, can't be reopened onto a file
+              $stdout, $stderr = STDOUT, STDERR
+              redirect_output!
+            end
             reopen_stream(IO.for_fd(0, autoclose: false), File::NULL, 'r') # fd 0, whatever STDIN or $stdin is
             start
           end
