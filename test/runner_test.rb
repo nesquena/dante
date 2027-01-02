@@ -1396,9 +1396,10 @@ describe "dante runner" do
       wait_for_output(@logfile, /^an error$/)
     end
 
-    it "logs to the log file when $stdout and $stderr are not IO objects, as in a test that captures output" do
+    it "logs to the log file when $stdout and $stderr are StringIOs, as in a test that captures output" do
       output = run_program(<<-RUBY, @pid_path, @logfile)
         require 'stringio'
+        puts "before"
         $stdout = $stderr = StringIO.new
         started = Dante::Runner.new('test-process', :daemonize => true, :pid_path => ARGV[0], :log_path => ARGV[1]) {
           puts "Started"
@@ -1407,9 +1408,26 @@ describe "dante runner" do
         STDOUT.puts started, $stdout.string
       RUBY
 
-      assert_equal "true\nDaemon has started successfully\n", output
+      assert_equal "before\ntrue\nDaemon has started successfully\n", output
       daemon_pid(@pid_path) # stops it in teardown
       wait_for_output(@logfile, /^Started\nan error$/)
+    end
+
+    it "keeps the program's own $stderr object when it can be reopened onto the log file" do
+      run_program(<<-RUBY, @pid_path, @logfile)
+        stamp = Object.new
+        def stamp.write(*args) STDERR.write("[stamp] ", *args) end
+        def stamp.reopen(io) STDERR.reopen(io) end
+        def stamp.flush; end
+        $stderr = stamp
+        Dante::Runner.new('test-process', :daemonize => true, :pid_path => ARGV[0], :log_path => ARGV[1]) {
+          $stderr.write("an error\n")
+          sleep 30 }.execute
+      RUBY
+      daemon_pid(@pid_path) # stops it in teardown
+
+      wait_for_output(@logfile, /an error$/)
+      assert_match(/^\[stamp\] an error$/, File.read(@logfile))
     end
 
     it "writes $stderr and $stdout to the log file in order, and at once, in the foreground" do
