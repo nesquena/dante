@@ -188,7 +188,7 @@ Dante::Runner.new('gitdocs').execute(:daemonize => true, :pid_path => @pid, :log
 # daemon stop
 Dante::Runner.new('gitdocs').execute(:kill => true, :pid_path => @pid)
 # daemon restart
-Dante::Runner.new('gitdocs').execute(:daemonize => true, :restart => true, :pid_path => @pid) { something! }
+Dante::Runner.new('gitdocs').execute(:daemonize => true, :restart => true, :pid_path => @pid, :log_path => @log_path) { something! }
 ```
 
 so you can use dante as part of a more complex CLI executable.

@@ -91,6 +91,9 @@ module Dante
             # Handle INT and TERM before the pid file tells the caller we have started
             trap_signals
             store_pid(Process.pid)
+            # An object that isn't an IO, a test's StringIO say, can't be reopened onto the log file
+            $stdout = STDOUT unless $stdout.respond_to?(:to_io)
+            $stderr = STDERR unless $stderr.respond_to?(:to_io)
             redirect_output!
             reopen_stream(IO.for_fd(0, autoclose: false), File::NULL, 'r') # fd 0, whatever STDIN or $stdin is
             start

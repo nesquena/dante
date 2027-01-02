@@ -1001,6 +1001,20 @@ describe "dante runner" do
       assert_equal "#{@pid}\n", File.read(@pid_path)
     end
 
+    it "keeps the daemon running with :restart in the foreground with a log file when what the program printed before can't be written" do
+      skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
+      @run_options = { :pid_path => @pid_path, :log_path => @logfile }
+      status = restart_in_child(:execute, false, nil, proc {}) {
+        $stdout.reopen('/dev/full', 'w')
+        $stdout.sync = false
+        $stderr.reopen(File::NULL)
+        puts "restarting" }
+
+      refute_equal 0, status.exitstatus
+      assert process_alive?(@pid), "the daemon was stopped"
+      assert_equal "#{@pid}\n", File.read(@pid_path)
+    end
+
     it "runs the program in the foreground with :restart when what it printed before can't be written" do
       skip "no /dev/full, where every write fails as on a full disk" unless File.exist?('/dev/full')
       ran = tmp_path('ran')
@@ -1380,6 +1394,22 @@ describe "dante runner" do
       daemon_pid(@pid_path) # stops it in teardown
 
       wait_for_output(@logfile, /^an error$/)
+    end
+
+    it "logs to the log file when $stdout and $stderr are not IO objects, as in a test that captures output" do
+      output = run_program(<<-RUBY, @pid_path, @logfile)
+        require 'stringio'
+        $stdout = $stderr = StringIO.new
+        started = Dante::Runner.new('test-process', :daemonize => true, :pid_path => ARGV[0], :log_path => ARGV[1]) {
+          puts "Started"
+          $stderr.puts "an error"
+          sleep 30 }.execute
+        STDOUT.puts started, $stdout.string
+      RUBY
+
+      assert_equal "true\nDaemon has started successfully\n", output
+      daemon_pid(@pid_path) # stops it in teardown
+      wait_for_output(@logfile, /^Started\nan error$/)
     end
 
     it "writes $stderr and $stdout to the log file in order, and at once, in the foreground" do

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a daemon starts when `$stdout` or `$stderr` isn't an IO object in the program that starts it, as in a test
+  that captures output (minitest's `capture_io`, RSpec's `output` matcher). Since 0.3.0 the start returned false, with
+  nothing in the log. What the daemon prints goes to its log file, as in any other start. (#52, @nesquena)
+- Docs: the README's restart example now passes `:log_path`, like its start example. Without it, the new daemon logs
+  to `/var/log/<name>.log`, and a user who can't write there is left with no daemon running. (#52, @nesquena)
+
 ## 0.4.3 (2026-12-31)
 
 Changes since 0.4.2:
